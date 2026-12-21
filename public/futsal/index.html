@@ -550,7 +550,11 @@ async function guardarEvento(id){
   const tipo=g('evTipo');
   const r={equipa_id:S.eq.id,tipo,data:g('evData'),hora:g('evHora'),hora_fim:g('evFim')||null,hora_chegada:g('evCheg')||null,local:g('evLocal')||null,morada:g('evMor')||(S.eventos.find(x=>x.local&&x.local===g('evLocal')&&x.morada)||{}).morada||null,adversario:tipo==='jogo'?g('evAdv')||null:null,resultado:tipo==='jogo'?(g('evRes')||null):null,levar:g('evLevar')||null,notas:g('evNotas')||null};
   if(!r.data){toast('Escolha o dia');return}
-  if(id){await q(sb.from('fut_eventos').update(r).eq('id',id))}
+  if(id){
+    const ant=S.eventos.find(x=>x.id===id);
+    if(ant&&ant.estado==='adiado'&&ant.data!==r.data)r.estado='agendado'; // adiado com nova data volta a agendado
+    await q(sb.from('fut_eventos').update(r).eq('id',id));
+  }
   else{
     const rows=[r];
     if($('#evRep')?.checked){for(let i=1;i<8;i++){const d=new Date(r.data+'T12:00');d.setDate(d.getDate()+7*i);rows.push({...r,data:d.toISOString().slice(0,10)})}}
@@ -580,7 +584,8 @@ async function abrirEvento(id){
   ${e.levar?`<div class="card" style="margin:10px 0"><b>🎒 O que levar</b><p style="margin:4px 0 0">${esc(e.levar)}</p></div>`:''}`;
   if(!isCoach()&&S.meus.length&&!passado) h+=`<div class="card" style="margin:10px 0"><b>Resposta</b>${S.meus.map(j=>linhaResposta(e,j)).join('')}</div>`;
   if(e.tipo==='jogo'&&conv&&conv.length) h+=`<div class="card" style="margin:10px 0"><b>Convocados (${conv.length})</b><p style="margin:6px 0 0">${conv.map(c=>(c.numero?c.numero+' · ':'')+esc(c.nome)).join('<br>')}</p></div>`;
-  if(isCoach()&&e.tipo==='jogo'&&!passado&&!['cancelado','adiado'].includes(e.estado)) h+=`<a class="btn full" style="display:block;text-align:center;text-decoration:none;background:#25D366;margin:10px 0" href="https://wa.me/?text=${encodeURIComponent(msgConvocatoria(e,conv||[]))}" target="_blank" rel="noopener" onclick="marcarConvEnviada('${e.id}')">📣 ${e.convocatoria_enviada_em?'Reenviar':'Enviar'} convocatória pelo WhatsApp</a>${e.convocatoria_enviada_em?`<p class="faint" style="margin:-4px 0 10px;text-align:center;font-size:13px">Já enviada a ${new Date(e.convocatoria_enviada_em).toLocaleDateString('pt-PT',{day:'numeric',month:'short'})}</p>`:''}`;
+  if(isCoach()&&e.tipo==='jogo'&&!passado&&e.estado==='adiado') h+=`<div class="card" style="margin:10px 0"><b>⏸️ Jogo marcado como adiado</b><p class="muted" style="margin:4px 0 8px">Se o jogo se realiza nesta data, confirme-a.</p><button class="btn ghost full" onclick="confirmarDataJogo('${e.id}')">✔ A data está certa</button></div>`;
+  if(isCoach()&&e.tipo==='jogo'&&!passado&&e.estado!=='cancelado') h+=`<a class="btn full" style="display:block;text-align:center;text-decoration:none;background:#25D366;margin:10px 0" href="https://wa.me/?text=${encodeURIComponent(msgConvocatoria(e,conv||[]))}" target="_blank" rel="noopener" onclick="marcarConvEnviada('${e.id}')">📣 ${e.convocatoria_enviada_em?'Reenviar':'Enviar'} convocatória pelo WhatsApp</a>${e.convocatoria_enviada_em?`<p class="faint" style="margin:-4px 0 10px;text-align:center;font-size:13px">Já enviada a ${new Date(e.convocatoria_enviada_em).toLocaleDateString('pt-PT',{day:'numeric',month:'short'})}</p>`:''}`;
   if(isCoach()) h+=blocoTreinador(e);
   else if(passado) h+=`<button class="btn ghost full" style="margin:10px 0" onclick="podioEvento('${e.id}')">🏆 Ver o pódio do ${e.tipo==='jogo'?'jogo':'treino'}</button>`;
   // boleias
@@ -593,6 +598,10 @@ async function abrirEvento(id){
     ${!passado?`<div class="row" style="margin-top:10px"><button class="btn sm grow" onclick="novaBoleia('${id}','oferta')">Ofereço boleia</button><button class="btn ghost sm grow" onclick="novaBoleia('${id}','pedido')">Preciso de boleia</button></div>`:''}</div>`;
   if(!isCoach()&&passado&&S.meus.length) h+=`<div class="card" style="margin:10px 0"><b>Como se sentiu?</b><p class="muted" style="margin:4px 0 8px">Pergunte ao seu filho e registe.</p>${S.meus.map(j=>`<button class="btn ghost sm" style="margin:3px" onclick="novaEmocao('${j.id}','${id}')">${esc(primeiro(j.nome))}</button>`).join('')}</div>`;
   openSheet(h);
+}
+async function confirmarDataJogo(id){
+  if(await q(sb.from('fut_eventos').update({estado:'agendado'}).eq('id',id))===null)return;
+  await carregar();render();abrirEvento(id);toast('Jogo confirmado nesta data');
 }
 function blocoTreinador(e){
   if(!S.jogadores.length) return `<div class="card" style="margin:10px 0"><p class="muted">Ainda não há jogadores na equipa.</p></div>`;
@@ -3518,7 +3527,7 @@ async function marcarConvEnviada(id){
 async function cartaoConvocatoria(){
   const el=document.getElementById('convHome');if(!el)return;
   const lim=addDias(2);
-  const e=S.eventos.find(x=>x.tipo==='jogo'&&x.data>=hoje()&&x.data<=lim&&!x.convocatoria_enviada_em&&!['cancelado','adiado','realizado'].includes(x.estado));
+  const e=S.eventos.find(x=>x.tipo==='jogo'&&x.data>=hoje()&&x.data<=lim&&!x.convocatoria_enviada_em&&!['cancelado','realizado'].includes(x.estado)&&(x.estado!=='adiado'||x.data_original));
   if(!e){el.innerHTML='';return}
   const conv=await q(sb.rpc('fut_convocados',{p_evento:e.id}))||[];
   const quando=e.data===hoje()?'hoje':e.data===addDias(1)?'amanhã':diaSemana(e.data);
